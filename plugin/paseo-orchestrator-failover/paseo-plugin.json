@@ -1,0 +1,8 @@
+{
+  "id": "paseo-orchestrator-failover",
+  "name": "Orchestrator Failover",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.18.2"
+  }
+}
