@@ -1,6 +1,11 @@
-# Paseo 자동 폴백 & 오케스트레이터 페일오버 세팅 키트
+# Paseo 다단계 폴백 & 오케스트레이터 페일오버 키트
 
-이 폴더를 다른 PC(Windows / macOS / Linux)로 그대로 복사하면, **기본 채팅(Neon) + 10단계 작업자 자동 폴백 + 오케스트레이터 쿼터 소진 시 자동 페일오버(Codex/Claude)** 구성을 2분 만에 동일하게 재현할 수 있습니다.
+[Paseo](https://paseo.sh)에 아래 두 가지를 얹는 설치 키트입니다. Windows / macOS / Linux 공통입니다.
+
+1. **작업자 10단계 자동 폴백** — 오케스트레이터가 실작업을 하위 작업자에게 맡기고, 작업자가 `[cyber]` 차단·API 오류·쿼터/속도 제한 등으로 과제를 끝내지 못하면 같은 과제를 다음 순위 모델에 그대로 다시 맡깁니다.
+2. **오케스트레이터 자동 페일오버** — 오케스트레이터 자신이 쿼터 소진/429로 멈추면, 데몬 플러그인이 같은 워크스페이스에 다음 오케스트레이터 탭을 열고 원래 요청과 진행 상황을 넘깁니다.
+
+기존 Paseo 설정을 덮어쓰지 않고 **필요한 부분만 병합**하며, `node uninstall.mjs`로 되돌릴 수 있습니다.
 
 ## REA · Ghidra · IDA 설정
 
@@ -8,32 +13,77 @@
 
 ---
 
-## 폴더 구성
+## 먼저 읽어 주세요 (보안)
 
-```text
-paseo-fallback-setup/
-├── README.md                              # 전체 구조 설명 및 다른 PC 설치 가이드 (이 문서)
-├── PROMPTS.md                             # 분석 폴더에서 바로 복사해 쓰는 프롬프트 모음
-├── install-windows.ps1                    # Windows용 원클릭 자동 설치 스크립트
-├── config/
-│   └── config.json                        # Paseo 데몬 설정 (프로필 12개 + 시스템 프롬프트 + 모델 목록)
-└── plugin/
-    └── paseo-orchestrator-failover/       # 오케스트레이터 쿼터/429 자동 페일오버 로컬 플러그인
-        ├── paseo-plugin.json
-        ├── package.json
-        ├── package-lock.json
-        ├── tsconfig.json
-        ├── index.server.ts
-        └── server/
-            └── failover.ts
-```
+- 이 구성의 오케스트레이터와 작업자는 **권한 확인 없이** 실행됩니다(`bypassPermissions` / `full-access`). 에이전트가 이 PC에서 사용자 권한으로 파일을 읽고 쓰고 명령을 실행합니다.
+- 주 용도가 "낯선 GitHub 저장소 분석"인 만큼, **저장소 안에 심어진 지시문(프롬프트 인젝션)이 그 권한으로 실행될 수 있습니다.** 중요한 자료나 자격 증명이 있는 PC보다는 VM이나 전용 계정에서 쓰기를 권합니다.
+- Paseo 플러그인은 샌드박스가 없는 신뢰 코드입니다. 설치 전에 `plugin/paseo-orchestrator-failover/`의 소스를 직접 읽어 보세요(파일 3개). 설치 스크립트는 플러그인 전역 스위치(`pluginsEnabled`)를 켜며, 켜기 전에 무엇이 바뀌는지 보여 주고 동의를 구합니다.
+- 폴백은 **과제를 고치거나 우회하지 않고 그대로** 다음 모델에 넘깁니다. 정상적인 코드 분석이 과민하게 차단되는 경우를 위한 것이며, 정책상 수행할 수 없는 요청은 폴백하지 않고 중단하도록 프롬프트에 적혀 있습니다.
 
 ---
 
-## 전체 아키텍처 요약
+## 준비물
 
-### 1) 작업자 10단계 자동 폴백 사다리 (`config/config.json`)
-GitHub 코드 분석 등에서 상위 모델이 `[cyber]` 차단, `API Error`, 쿼터/속도 제한, 프로바이더 오류로 실패할 때 **실패한 작업자를 정리하고 원본 과제를 그대로 다음 순위 모델에 자동 재위임**합니다.
+| 항목 | 조건 |
+|---|---|
+| Paseo | **0.18.2 이상**, 설치 후 실행 중일 것 (Desktop 또는 CLI 데몬) |
+| Node.js / npm | Node.js 18 이상 |
+| 에이전트 CLI 로그인 | `agy`(Antigravity), `claude`(Claude Code), `codex`(OpenAI Codex) 중 **쓸 수 있는 것만 있어도 됩니다** |
+
+세 구독이 모두 없어도 됩니다. 설치 스크립트가 이 PC에서 쓸 수 있는 프로바이더와 모델을 확인해 **쓸 수 없는 단계는 빼고** 설치합니다. 나중에 로그인이나 구독을 추가했다면 설치 스크립트를 다시 실행하면 됩니다.
+
+---
+
+## 설치
+
+```bash
+git clone https://github.com/khpark10/paseo_multi_agent.git
+cd paseo_multi_agent
+node install.mjs --dry-run   # 점검과 "무엇이 바뀌는지"만 보여 주고 아무것도 바꾸지 않음
+node install.mjs             # 같은 내용을 보여 준 뒤 확인을 받고 설치
+```
+
+Windows에서 PowerShell 스크립트로 실행하고 싶다면(내부적으로 같은 `install.mjs`를 부릅니다):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+```
+
+옵션: `--yes`(확인 생략), `--all-tiers`(쓸 수 없는 단계도 빼지 않음), `--skip-plugin`(프로필·규칙만 넣고 플러그인은 설치 안 함), `--home <폴더>`, `--plugin-dir <폴더>`. 전체 목록은 `node install.mjs --help`.
+
+### 설치 스크립트가 하는 일
+
+1. **사전 점검** — Node/npm, Paseo 버전, 데몬 실행 여부, 프로바이더별 로그인 상태와 모델 목록을 확인하고 단계별 사용 가능 여부를 표로 보여 줍니다.
+2. **변경 계획 표시** — 설정 파일에서 바뀔 항목을 나열하고 동의를 구합니다.
+3. **플러그인 준비** — `~/.paseo-plugins/paseo-orchestrator-failover`로 복사하고 `npm install`, 타입체크를 합니다. 여기서 실패하면 설정은 건드리지 않습니다.
+4. **설정 병합** — `~/.paseo/config.json`을 `config.json.bak-<시각>`으로 백업한 뒤 아래 항목만 고칩니다.
+5. **반영** — `paseo reload`(데몬 재시작 없음), 플러그인 등록, `running` 상태 확인. reload가 실패하면 백업으로 되돌립니다.
+
+### `config.json`에서 바뀌는 것
+
+| 키 | 변경 |
+|---|---|
+| `daemon.agentProfiles` | 키트 프로필(오케스트레이터 4개 + 작업자 10개 중 쓸 수 있는 것)을 id 기준으로 추가/갱신. **기존 프로필은 유지** |
+| `daemon.appendSystemPrompt` | 기존 내용 뒤에 4줄짜리 "하위 작업자 규칙" 블록 추가 (`<!-- paseo-multi-agent:begin/end -->` 사이) |
+| `daemon.mcp.injectIntoAgents` | `true` (오케스트레이터가 `create_agent` 등 Paseo 도구를 쓰는 데 필요) |
+| `pluginsEnabled` | `true` (`--skip-plugin`이면 건드리지 않음). 이미 등록돼 있던 다른 플러그인도 함께 켜지므로 그런 경우 경고를 표시 |
+| `agents.providers.*.shownModels` | 모델 목록을 이미 좁혀 쓰는 프로바이더에만 키트 모델을 덧붙임 |
+
+`listen`, `relay`, `cors`, 다른 플러그인 등록(`plugins`) 등 **그 밖의 키는 건드리지 않습니다.**
+
+---
+
+## 사용
+
+1. Paseo에서 **새 채팅**을 열고 프로필 **`Neon 오케스트레이터`**를 선택합니다. (Antigravity를 쓸 수 없는 PC에서는 설치 스크립트가 알려 준 첫 오케스트레이터 프로필을 고릅니다.)
+2. [PROMPTS.md](PROMPTS.md)의 프롬프트를 붙여 넣습니다.
+
+알아 둘 점:
+
+- **오케스트레이터 프로필로 시작한 채팅만** 위임·폴백 규칙을 따르고 자동 페일오버 대상이 됩니다. 프로필 없이 연 일반 채팅은 평소처럼 동작합니다.
+- 설치 전에 열려 있던 탭은 예전 프롬프트를 유지합니다. 새 탭을 여세요.
+
+### 작업자 폴백 사다리
 
 | 순위 | 프로필 ID | Provider / Model | Mode | Thinking |
 |---:|---|---|---|---|
@@ -43,85 +93,90 @@ GitHub 코드 분석 등에서 상위 모델이 `[cyber]` 차단, `API Error`, �
 | 4 | `worker-04-astra-6` | `codex/gpt-6-astra` | `full-access` | `high` |
 | 5 | `worker-05-sol-6-2` | `codex/gpt-6.2-sol` | `full-access` | `high` |
 | 6 | `worker-06-opus-5-5` | `claude/claude-opus-5-5` | `bypassPermissions` | `high` |
-| 7 | `worker-07-argon` | `antigravity/gemini-pro-orchestrator-argon` | `full-access` | *(생략)* |
+| 7 | `worker-07-argon` | `antigravity/gemini-pro-orchestrator-argon` | `full-access` | *(없음)* |
 | 8 | `worker-08-sol-6` | `codex/gpt-6-sol` | `full-access` | `high` |
 | 9 | `worker-09-neon` | `antigravity/gemini-4-neon` | `full-access` | `high` |
 | 10 | `worker-10-sol-5-6` | `codex/gpt-5.6-sol` | `full-access` | `high` |
 
-- **병렬 독립 폴백**: 여러 하위 작업 중 막히는 파트만 다음 순위로 내려가고, 통과하는 파트는 상위 모델로 유지됩니다.
-- **무한 재위임 방지**: 9순위(`Neon`)를 포함한 모든 하위 작업자는 `initialPrompt`의 `[하위 작업자]` 표시와 `labels.role = "worker"`로 인해 재위임하지 않고 직접 수행합니다.
+- 병렬로 나눈 하위 과제는 과제별로 따로 폴백합니다. 막힌 과제만 다음 순위로 내려갑니다.
+- 하위 작업자는 첫 프롬프트의 `[하위 작업자: …]` 표시 때문에 다시 위임하지 않습니다(무한 재위임 방지).
 
-### 2) 메인 오케스트레이터 쿼터 소진 자동 페일오버 (`plugin/paseo-orchestrator-failover`)
-메인 오케스트레이터(`Neon`) 본인이 쿼터 소진 / 429 rate limit으로 멈추면, 데몬 플러그인(`agent.turn.after` 훅)이 **LLM 밖에서 자동 감지**해 같은 워크스페이스에 다음 오케스트레이터 탭을 자동으로 열고 원요청·진행 상황·기존 하위 작업자 현황을 인계합니다.
+### 오케스트레이터 페일오버 체인
 
-| 단계 | Provider / Model | 표시 이름 |
+| 단계 | 프로필 | Provider / Model |
 |---:|---|---|
-| 0 (기본 채팅) | `antigravity/gemini-4-neon` | `Neon` |
-| 1 (1차 페일오버) | `codex/gpt-6.2-sol` | `Codex Sol 6.2` |
-| 2 (2차 페일오버) | `codex/gpt-6-sol` | `Codex Sol 6` |
-| 3 (3차 페일오버) | `claude/claude-opus-5-5` | `Claude Opus 5.5` |
+| 0 (기본 창구) | `Neon 오케스트레이터` | `antigravity/gemini-4-neon` |
+| 1 | `Codex 오케스트레이터 (백업)` | `codex/gpt-6.2-sol` |
+| 2 | `Codex Sol 6 오케스트레이터 (백업 2)` | `codex/gpt-6-sol` |
+| 3 | `Opus 오케스트레이터 (백업 3)` | `claude/claude-opus-5-5` |
+
+플러그인은 오케스트레이터 프로필로 만든 에이전트에 단계 표시(메타데이터)를 남겨 두었다가, 그 에이전트의 턴이 쿼터/속도 제한 오류로 끝나면 다음 단계 에이전트를 `[Failover: <모델>] <원래 제목>`이라는 제목으로 만들고 첫 요청·최근 요청·마지막 진행 기록·같은 워크스페이스의 작업자 현황을 넘깁니다. 어느 단계에서든 사람이 직접 그 프로필을 골라 시작할 수도 있습니다.
+
+위 두 표의 원본은 [`kit/ladder.json`](kit/ladder.json) 하나입니다.
 
 ---
 
-## 다른 PC에서 동일하게 세팅하는 방법
+## 순서나 모델 바꾸기
 
-### 사전 준비 (다른 PC)
-1. **Paseo** 설치 및 실행 (Desktop 또는 CLI 데몬)
-2. 사용할 CLI 로그인 완료: `agy` (Antigravity), `claude` (Claude Code), `codex` (OpenAI Codex)
-3. **Node.js / npm** 설치 확인
+1. `kit/ladder.json`을 고칩니다(`workers`는 위에서부터 폴백 순서, `orchestrators`는 페일오버 순서).
+2. `node kit/generate.mjs` — 저장소 안의 생성 파일(`plugin/…/server/chain.ts`)을 다시 만듭니다.
+3. `node install.mjs` — 프로필·프롬프트·플러그인 체인이 모두 새 순서로 다시 설치됩니다.
 
----
-
-### 방법 A: Windows 원클릭 설치 (추천)
-
-이 폴더(`paseo-fallback-setup`)를 다른 Windows PC에 복사한 뒤 PowerShell에서 실행합니다:
-
-```powershell
-cd "$HOME\Desktop\paseo-fallback-setup"
-powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
-```
-
-스크립트가 자동으로 수행하는 작업:
-1. 기존 `~/.paseo/config.json` 백업 (`config.json.bak-<타임스탬프>`)
-2. `config/config.json` → `~/.paseo/config.json` 복사
-3. 플러그인을 `%USERPROFILE%\.paseo-plugins\paseo-orchestrator-failover`로 복사 후 `npm.cmd install` + `npm.cmd run typecheck`
-4. `paseo reload --json` 실행 (`pluginsEnabled`, 프로필, 시스템 프롬프트 즉시 반영)
-5. `paseo plugin install` 실행 및 `paseo plugin ls`로 `running` 상태 확인
+프로필의 프롬프트, 호스트 규칙, 플러그인 체인이 모두 이 파일에서 생성되므로 여러 곳을 따로 고칠 필요가 없습니다. 이 README의 두 표만 손으로 맞춰 주세요. 병합될 내용을 미리 보려면 `node kit/generate.mjs --print`.
 
 ---
 
-### 방법 B: macOS / Linux / 수동 설치
+## 제거
 
 ```bash
-# 1. 기존 Paseo 설정 백업 및 복사
-cp ~/.paseo/config.json ~/.paseo/config.json.bak 2>/dev/null || true
-cp ./config/config.json ~/.paseo/config.json
-
-# 2. 플러그인을 영구 경로로 복사 및 의존성 설치
-mkdir -p ~/.paseo-plugins
-cp -r ./plugin/paseo-orchestrator-failover ~/.paseo-plugins/paseo-orchestrator-failover
-cd ~/.paseo-plugins/paseo-orchestrator-failover
-npm install
-npm run typecheck
-
-# 3. Paseo 설정 리로드 및 플러그인 등록 (데몬 재시작 불필요)
-paseo reload --json
-paseo plugin install ~/.paseo-plugins/paseo-orchestrator-failover
-
-# 4. 정상 실행 확인
-paseo plugin ls
-paseo plugin logs paseo-orchestrator-failover
+node uninstall.mjs --dry-run   # 걷어낼 내용만 표시
+node uninstall.mjs
 ```
+
+키트 프로필, `appendSystemPrompt`의 키트 블록, 플러그인 등록과 복사해 둔 플러그인 폴더를 지우고, `injectIntoAgents`·`pluginsEnabled`·`shownModels`는 설치 전 값으로 되돌립니다(설치 뒤에 다른 플러그인을 추가했다면 `pluginsEnabled`는 켠 채로 둡니다). 직접 만든 프로필과 그 밖의 설정은 그대로입니다. 설치 때 만든 백업 파일 경로도 마지막에 알려 줍니다.
 
 ---
 
-## 운영 & 커스터마이징 팁
+## 문제 해결
 
-- **플러그인 상태 / 페일오버 로그 확인**:
-  ```bash
-  paseo plugin ls
-  paseo plugin logs paseo-orchestrator-failover
-  ```
-- **작업자 10단계 순서 변경**: `~/.paseo/config.json`의 `daemon.agentProfiles` 및 `daemon.appendSystemPrompt` 수정 후 `paseo reload --json`
-- **오케스트레이터 페일오버 순서 변경**: 플러그인 폴더의 `server/failover.ts` 안 `ORCHESTRATOR_CHAIN` 배열 수정 → `npm run typecheck` → `paseo plugin reload paseo-orchestrator-failover`
-- **실전 분석 프롬프트**: 같은 폴더의 `PROMPTS.md` 참고
+| 증상 | 확인할 것 |
+|---|---|
+| `[중단] Paseo 데몬이 실행 중이 아닙니다` | Paseo 앱을 켜거나 `paseo start` |
+| 어떤 단계가 `제외`로 나옴 | `paseo provider ls`에서 해당 프로바이더가 `available`인지, `paseo provider models <provider>`에 그 모델이 있는지. 해당 CLI에 로그인한 뒤 설치를 다시 실행 |
+| 플러그인이 `running`이 아님 | `paseo plugin ls`의 ERROR 열, `paseo plugin logs paseo-orchestrator-failover` |
+| 오케스트레이터가 위임하지 않고 직접 작업함 | 프로필 없이 연 채팅이거나 설치 전부터 열려 있던 탭인지 확인. 새 탭에서 오케스트레이터 프로필을 선택 |
+| 쿼터로 멈췄는데 자동 인계가 안 됨 | 그 채팅이 오케스트레이터 프로필로 **설치 뒤에** 만든 것인지 확인. 플러그인 로그에 `Auto-failover triggered` 또는 오류가 있는지 확인. 수동 인계는 PROMPTS.md 4번 |
+
+---
+
+## 검증 상태
+
+- `node --test kit/test/` — 설정 병합/되돌리기, 사다리 걸러내기, 플러그인 훅 로직을 가짜 Paseo 컨텍스트로 검사합니다(Node.js 23.6 이상 필요).
+- 설치 → 재설치 → 제거를 임시 홈 폴더에서 돌려 설정이 설치 전과 같아지는 것을 확인했습니다.
+- **실제 쿼터 소진 상황에서의 자동 페일오버는 아직 실측하지 못했습니다.** 프로바이더가 내는 실제 오류 문구가 플러그인의 감지 패턴과 맞는지는 실제로 한 번 겪어 봐야 확인됩니다. 안 잡히는 문구를 발견하면 `server/failover.ts`의 `QUOTA_OR_RATE_LIMIT_RE`에 추가하세요.
+
+---
+
+## 폴더 구성
+
+```text
+paseo_multi_agent/
+├── README.md
+├── PROMPTS.md                    # 바로 복사해 쓰는 프롬프트 모음
+├── install.mjs                   # 설치 (공통)
+├── uninstall.mjs                 # 제거 (공통)
+├── install-windows.ps1           # install.mjs 를 부르는 Windows 래퍼
+├── analysis-kit/                 # REA · Ghidra · IDA 분석 도구 키트 (별도 설치)
+├── kit/
+│   ├── ladder.json               # 폴백/페일오버 순서의 유일한 원본
+│   ├── lib.mjs                   # 프로필·프롬프트 생성, 설정 병합 로직
+│   ├── generate.mjs              # ladder.json → 생성 파일 갱신 / 미리 보기
+│   └── test/                     # 모의 테스트
+└── plugin/
+    └── paseo-orchestrator-failover/
+        ├── paseo-plugin.json
+        ├── index.server.ts
+        └── server/
+            ├── chain.ts          # 생성 파일 (직접 고치지 않음)
+            └── failover.ts       # 단계 표시 + 쿼터 감지 + 인계
+```

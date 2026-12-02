@@ -1,0 +1,132 @@
+{
+  "minPaseo": "0.18.2",
+  "orchestrators": [
+    {
+      "profileId": "neon-orchestrator",
+      "name": "Neon 오케스트레이터",
+      "label": "Neon",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    },
+    {
+      "profileId": "codex-orchestrator",
+      "name": "Codex 오케스트레이터 (백업)",
+      "label": "Codex Sol 6.2",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    },
+    {
+      "profileId": "codex-sol-6-orchestrator",
+      "name": "Codex Sol 6 오케스트레이터 (백업 2)",
+      "label": "Codex Sol 6",
+      "provider": "codex",
+      "model": "gpt-6-sol",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    },
+    {
+      "profileId": "opus-orchestrator",
+      "name": "Opus 오케스트레이터 (백업 3)",
+      "label": "Claude Opus 5.5",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "modeId": "bypassPermissions",
+      "thinkingOptionId": "high"
+    }
+  ],
+  "workers": [
+    {
+      "tier": 1,
+      "profileId": "worker-01-fable-5-2",
+      "label": "Fable 5.2",
+      "provider": "claude",
+      "model": "claude-fable-5-2",
+      "modeId": "bypassPermissions",
+      "thinkingOptionId": "high"
+    },
+    {
+      "tier": 2,
+      "profileId": "worker-02-fable-5-1",
+      "label": "Fable 5.1",
+      "provider": "claude",
+      "model": "claude-fable-5-1",
+      "modeId": "bypassPermissions",
+      "thinkingOptionId": "high"
+    },
+    {
+      "tier": 3,
+      "profileId": "worker-03-astra-6-2",
+      "label": "Astra 6.2",
+      "provider": "codex",
+      "model": "gpt-6.2-astra",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    },
+    {
+      "tier": 4,
+      "profileId": "worker-04-astra-6",
+      "label": "Astra 6",
+      "provider": "codex",
+      "model": "gpt-6-astra",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    },
+    {
+      "tier": 5,
+      "profileId": "worker-05-sol-6-2",
+      "label": "Sol 6.2",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    },
+    {
+      "tier": 6,
+      "profileId": "worker-06-opus-5-5",
+      "label": "Opus 5.5",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "modeId": "bypassPermissions",
+      "thinkingOptionId": "high"
+    },
+    {
+      "tier": 7,
+      "profileId": "worker-07-argon",
+      "label": "Argon",
+      "provider": "antigravity",
+      "model": "gemini-pro-orchestrator-argon",
+      "modeId": "full-access"
+    },
+    {
+      "tier": 8,
+      "profileId": "worker-08-sol-6",
+      "label": "Sol 6",
+      "provider": "codex",
+      "model": "gpt-6-sol",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    },
+    {
+      "tier": 9,
+      "profileId": "worker-09-neon",
+      "label": "Neon",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    },
+    {
+      "tier": 10,
+      "profileId": "worker-10-sol-5-6",
+      "label": "Sol 5.6",
+      "provider": "codex",
+      "model": "gpt-5.6-sol",
+      "modeId": "full-access",
+      "thinkingOptionId": "high"
+    }
+  ]
+}

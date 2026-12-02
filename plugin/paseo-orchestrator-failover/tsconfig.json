@@ -6,10 +6,7 @@
     "lib": [
       "ES2023"
     ],
-    "types": [
-      "react"
-    ],
-    "jsx": "react-jsx",
+    "types": [],
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
@@ -17,7 +14,7 @@
     "allowSyntheticDefaultImports": true
   },
   "include": [
-    "**/*.ts",
-    "**/*.tsx"
+    "index.server.ts",
+    "server/**/*.ts"
   ]
 }

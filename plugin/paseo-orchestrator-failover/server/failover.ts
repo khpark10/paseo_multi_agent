@@ -1,4 +1,5 @@
-import type { PluginHookContext, PluginHookEvents } from "@getpaseo/plugin/server";
+import type { PluginHookContext, PluginHookEvents, PluginHooks } from "@getpaseo/plugin/server";
+import { ORCHESTRATOR_CHAIN, ORCHESTRATOR_MARKER, type OrchestratorTier } from "./chain";
 
 declare const console: {
   log(...args: unknown[]): void;
@@ -6,53 +7,19 @@ declare const console: {
 };
 
 type TurnAfterEvent = PluginHookEvents["agent.turn.after"];
-
-interface OrchestratorTier {
-  readonly providerId: string;
-  readonly providerModel: string;
-  readonly label: string;
-  readonly modeId: string;
-  readonly thinkingOptionId?: string;
-}
+type CreateBeforeRequest = PluginHooks["agent.create.before"]["request"];
+type CreateBeforeResult = PluginHooks["agent.create.before"]["result"];
 
 const PLUGIN_ID = "paseo-orchestrator-failover";
 const META_STEP = `${PLUGIN_ID}.step`;
 const META_HANDED_OFF_TO = `${PLUGIN_ID}.handedOffTo`;
 const META_FROM_AGENT_ID = `${PLUGIN_ID}.fromAgentId`;
 
-const ORCHESTRATOR_CHAIN: readonly OrchestratorTier[] = [
-  {
-    providerId: "antigravity",
-    providerModel: "antigravity/gemini-4-neon",
-    label: "Neon",
-    modeId: "full-access",
-    thinkingOptionId: "high",
-  },
-  {
-    providerId: "codex",
-    providerModel: "codex/gpt-6.2-sol",
-    label: "Codex Sol 6.2",
-    modeId: "full-access",
-    thinkingOptionId: "high",
-  },
-  {
-    providerId: "codex",
-    providerModel: "codex/gpt-6-sol",
-    label: "Codex Sol 6",
-    modeId: "full-access",
-    thinkingOptionId: "high",
-  },
-  {
-    providerId: "claude",
-    providerModel: "claude/claude-opus-5-5",
-    label: "Claude Opus 5.5",
-    modeId: "bypassPermissions",
-    thinkingOptionId: "high",
-  },
-];
+/** 인계 프롬프트에 쓸 원요청·진행 기록을 찾으려고 읽는 타임라인 항목 수. */
+const TIMELINE_CONTEXT_LIMIT = 400;
 
 const QUOTA_OR_RATE_LIMIT_RE =
-  /rate[\s_-]*limit|quota|429|resource[\s_-]*exhausted|too many requests|usage limit|out of (?:credits|quota|usage)|limit reached|capacity[\s_-]*exhausted|model_capacity_exhausted|overloaded|billing|insufficient_quota/i;
+  /rate[\s_-]*limit|quota|\b429\b|resource[\s_-]*exhausted|too many requests|usage limit|out of (?:credits|quota|usage)|limit reached|capacity[\s_-]*exhausted|model_capacity_exhausted|overloaded|billing|insufficient_quota/i;
 
 const ERROR_TEXT_PREFIX_RE = /\[System Error\]|API Error:|RESOURCE_EXHAUSTED|RATE_LIMIT/i;
 
@@ -76,14 +43,56 @@ function extractItemText(item: unknown): { kind: string; text: string } {
   return { kind, text: "" };
 }
 
+/**
+ * 새 에이전트 설정이 체인의 몇 번째 단계인지 찾는다.
+ * provider 는 "codex" 일 수도, "codex/gpt-6.2-sol" 일 수도 있다.
+ * 모델이 체인에 없으면(사람이 피커에서 모델을 바꾼 경우) 같은 프로바이더의 첫 단계로 본다.
+ */
+export function resolveStepForConfig(provider: string, model: string | undefined): number {
+  const [providerId, modelFromProvider] = provider.split("/", 2);
+  const modelId = model ?? modelFromProvider;
+  const exact = ORCHESTRATOR_CHAIN.findIndex(
+    (tier) => tier.providerId === providerId && tier.model === modelId,
+  );
+  if (exact !== -1) {
+    return exact;
+  }
+  const sameProvider = ORCHESTRATOR_CHAIN.findIndex((tier) => tier.providerId === providerId);
+  // 체인에 없는 프로바이더면 -1: 쿼터 소진 시 체인의 맨 처음(0단계)으로 넘어간다.
+  return sameProvider;
+}
+
+/**
+ * 오케스트레이터 프로필로 만든 에이전트에만 단계 표시를 남긴다.
+ * 이 표시가 없는 에이전트(일반 채팅, 하위 작업자)는 페일오버 대상이 아니다.
+ * 이 훅이 실패하면 에이전트 생성 자체가 막히므로 어떤 경우에도 예외를 밖으로 내보내지 않는다.
+ */
+export async function handleCreateBefore({
+  request,
+}: {
+  request: CreateBeforeRequest;
+}): Promise<CreateBeforeResult | void> {
+  try {
+    const metadata = request.metadata ?? {};
+    if (typeof metadata[META_STEP] === "number") {
+      return;
+    }
+    const systemPrompt = request.config.systemPrompt;
+    if (typeof systemPrompt !== "string" || !systemPrompt.includes(ORCHESTRATOR_MARKER)) {
+      return;
+    }
+    const step = resolveStepForConfig(String(request.config.provider), request.config.model);
+    return { ...request, metadata: { ...metadata, [META_STEP]: step } };
+  } catch (err) {
+    console.error(`[${PLUGIN_ID}] agent.create.before 처리 실패(무시하고 생성 계속):`, err);
+    return;
+  }
+}
+
 function resolveCurrentStep(event: TurnAfterEvent): number | null {
   const rawStep = event.agent.metadata[META_STEP];
-  if (typeof rawStep === "number" && Number.isInteger(rawStep) && rawStep >= 0) {
+  if (typeof rawStep === "number" && Number.isInteger(rawStep) && rawStep >= -1) {
     return rawStep;
-  }
-  // Default top-level Antigravity (Neon) chat is step 0.
-  if (event.agent.provider === "antigravity") {
-    return 0;
   }
   return null;
 }
@@ -98,13 +107,14 @@ function truncate(text: string, maxLen: number): string {
   return `${text.slice(0, maxLen)}\n...(생략)...`;
 }
 
-function buildHandoffPrompt(params: {
+export function buildHandoffPrompt(params: {
   sourceAgentId: string;
   sourceProvider: string;
   reason: string;
   nextTier: OrchestratorTier;
   nextStep: number;
-  userPrompts: string[];
+  firstUserPrompt: string | null;
+  recentUserPrompts: string[];
   recentAssistantNotes: string[];
   siblingSummary: string[];
 }): string {
@@ -115,18 +125,27 @@ function buildHandoffPrompt(params: {
     "",
     "## 수행 지침",
     "1. 아래 원래 사용자 요청과 현재 워크스페이스의 기존 하위 작업자·파일 산출물을 먼저 확인해 중복 작업을 피하고, 미완료된 부분부터 즉시 이어서 끝까지 진행하라.",
-    "2. 실작업(코딩·GitHub 코드 분석·정적/데이터 분석)은 직접 하지 말고 Paseo의 `list_profiles`에 등록된 10단계 작업자 폴백 사다리(`worker-01-fable-5-2` ~ `worker-10-sol-5-6`)로 위임하라.",
-    "   - 이전 오케스트레이터가 특정 순위(예: W01·W02)에서 이미 실패한 하위 과제는 다음 순위부터 바로 이어서 시도하라.",
-    "   - 작업자 생성 시 `initialPrompt` 첫 줄에 `[하위 작업자: 재위임·에이전트 생성 금지, 받은 과제만 직접 수행]`을 넣고 `labels: {\"role\": \"worker\", \"fallback_tier\": \"<1~10>\"}`를 지정하라.",
-    "   - 7순위 Argon(`antigravity/gemini-pro-orchestrator-argon`)은 `thinkingOptionId`를 생략한다.",
+    "2. 위임·폴백·검수·보고는 네 시스템 프롬프트의 오케스트레이터 규칙(작업자 폴백 사다리)을 그대로 따른다. 이전 오케스트레이터가 이미 실패한 순위의 하위 과제는 그다음 순위부터 이어서 시도하라.",
     "3. 완료 후 산출물을 독립 검수하고, 사람에게 결론·검증 결과·모델 폴백 경로를 한국어로 짧게 보고하라.",
   ];
 
-  if (params.userPrompts.length > 0) {
-    lines.push("", "## 원래 사용자 요청 (최근 순서)");
-    for (const [idx, prompt] of params.userPrompts.entries()) {
-      lines.push(`### 요청 ${idx + 1}`, truncate(prompt, 1500));
+  if (params.firstUserPrompt) {
+    lines.push("", "## 원래 사용자 요청 (세션의 첫 요청)", truncate(params.firstUserPrompt, 3000));
+  }
+
+  if (params.recentUserPrompts.length > 0) {
+    lines.push("", "## 이후 사용자 요청 (오래된 것부터)");
+    for (const [idx, prompt] of params.recentUserPrompts.entries()) {
+      lines.push(`### 추가 요청 ${idx + 1}`, truncate(prompt, 1500));
     }
+  }
+
+  if (!params.firstUserPrompt && params.recentUserPrompts.length === 0) {
+    lines.push(
+      "",
+      "## 원래 사용자 요청",
+      `타임라인에서 사용자 요청을 찾지 못했다. 이전 세션(agentId=${params.sourceAgentId})의 기록과 워크스페이스 산출물에서 요청 내용을 먼저 파악하고, 확실하지 않으면 사람에게 물어라.`,
+    );
   }
 
   if (params.recentAssistantNotes.length > 0) {
@@ -148,15 +167,16 @@ export async function handleTurnAfter(
   event: TurnAfterEvent,
   context: PluginHookContext,
 ): Promise<void> {
-  // Only handle top-level, non-background orchestrators that were not canceled by the user.
+  // 사람이 취소하지 않은, 최상위·비백그라운드 오케스트레이터만 다룬다.
   if (event.agent.parentAgentId !== null) return;
   if (event.agent.background) return;
   if (event.outcome.kind === "canceled") return;
 
+  // 오케스트레이터 프로필(또는 이전 페일오버)로 만들어져 단계 표시가 있는 에이전트만 대상이다.
   const currentStep = resolveCurrentStep(event);
   if (currentStep === null) return;
 
-  // Already handed off?
+  // 이미 인계했으면 다시 하지 않는다.
   if (typeof event.agent.metadata[META_HANDED_OFF_TO] === "string") {
     return;
   }
@@ -167,7 +187,7 @@ export async function handleTurnAfter(
 
   const agentHandle = context.paseo.agents.ref(event.agent.id);
 
-  // Detect rate-limit / quota exhaustion from outcome error or latest turn error items.
+  // 턴 결과의 오류 메시지에서 쿼터/속도 제한을 찾는다.
   let failureReason: string | null = null;
   if (event.outcome.kind === "failed") {
     const msg = event.outcome.error.message ?? "";
@@ -178,21 +198,21 @@ export async function handleTurnAfter(
     }
   }
 
-  // Also inspect the latest turn's timeline for provider-reported error items.
-  let recentEntries: Array<{ turnId?: string; item: unknown }> = [];
+  // 프로바이더가 타임라인에 남긴 오류 항목도 확인한다.
+  let entries: Array<{ turnId?: string | null; item: unknown }> = [];
   try {
     const page = await agentHandle.timeline.refetch({
       direction: "tail",
-      limit: 12,
+      limit: TIMELINE_CONTEXT_LIMIT,
       wholeTurns: true,
     });
-    recentEntries = page.entries;
+    entries = page.entries;
 
     if (!failureReason) {
       const turnEntries =
         event.turnId !== null
-          ? page.entries.filter((entry) => entry.turnId === event.turnId)
-          : page.entries.slice(-5);
+          ? entries.filter((entry) => entry.turnId === event.turnId)
+          : entries.slice(-5);
 
       for (const entry of turnEntries) {
         const { kind, text } = extractItemText(entry.item);
@@ -224,7 +244,7 @@ export async function handleTurnAfter(
   inFlightAgents.add(event.agent.id);
 
   try {
-    // Re-check fresh agent metadata to prevent race duplicates.
+    // 경쟁 상태로 중복 인계되지 않도록 최신 메타데이터를 다시 확인한다.
     const refreshed = await agentHandle.refresh();
     if (
       refreshed?.agent.metadata &&
@@ -234,16 +254,19 @@ export async function handleTurnAfter(
     }
 
     const userPrompts: string[] = [];
-    const recentAssistantNotes: string[] = [];
-    for (const entry of recentEntries) {
+    const assistantNotes: string[] = [];
+    for (const entry of entries) {
       const { kind, text } = extractItemText(entry.item);
       if (!text.trim()) continue;
       if (kind === "user_message") {
         userPrompts.push(text.trim());
       } else if (kind === "assistant_message") {
-        recentAssistantNotes.push(text.trim());
+        assistantNotes.push(text.trim());
       }
     }
+    // 긴 세션에서도 맨 처음 요청은 반드시 넘기고, 그 뒤의 최근 요청 몇 개를 덧붙인다.
+    const firstUserPrompt = userPrompts.length > 0 ? userPrompts[0] : null;
+    const recentUserPrompts = userPrompts.slice(1).slice(-3);
 
     const siblingSummary: string[] = [];
     if (event.agent.workspaceId) {
@@ -271,8 +294,9 @@ export async function handleTurnAfter(
       reason: failureReason,
       nextTier,
       nextStep,
-      userPrompts: userPrompts.slice(-3),
-      recentAssistantNotes: recentAssistantNotes.slice(-3),
+      firstUserPrompt,
+      recentUserPrompts,
+      recentAssistantNotes: assistantNotes.slice(-3),
       siblingSummary: siblingSummary.slice(0, 20),
     });
 
@@ -280,9 +304,8 @@ export async function handleTurnAfter(
     const nextConfig = {
       provider: nextTier.providerModel,
       modeId: nextTier.modeId,
-      ...(nextTier.thinkingOptionId
-        ? { thinkingOptionId: nextTier.thinkingOptionId }
-        : {}),
+      systemPrompt: nextTier.systemPrompt,
+      ...(nextTier.thinkingOptionId ? { thinkingOptionId: nextTier.thinkingOptionId } : {}),
     };
     const nextLabels = {
       role: "orchestrator",
