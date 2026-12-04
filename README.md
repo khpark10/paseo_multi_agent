@@ -2,7 +2,7 @@
 
 [Paseo](https://paseo.sh)에 아래 두 가지를 얹는 설치 키트입니다. Windows / macOS / Linux 공통입니다.
 
-1. **작업자 10단계 자동 폴백** — 오케스트레이터가 실작업을 하위 작업자에게 맡기고, 작업자가 세션 만료·일시적인 서비스 장애·쿼터/속도 제한 등으로 과제를 끝내지 못하면 같은 과제를 다음 순위 모델에 그대로 다시 맡깁니다.
+1. **작업자 11단계 자동 폴백** — 오케스트레이터가 실작업을 하위 작업자에게 맡기고, 작업자가 세션 만료·일시적인 서비스 장애·쿼터/속도 제한 등으로 과제를 끝내지 못하면 같은 과제를 다음 순위 모델에 그대로 다시 맡깁니다.
 2. **오케스트레이터 자동 페일오버** — 오케스트레이터 자신이 쿼터 소진/429로 멈추면, 데몬 플러그인이 같은 워크스페이스에 다음 오케스트레이터 탭을 열고 원래 요청과 진행 상황을 넘깁니다.
 
 기존 Paseo 설정을 덮어쓰지 않고 **필요한 부분만 병합**하며, `node uninstall.mjs`로 되돌릴 수 있습니다.
@@ -28,9 +28,9 @@
 |---|---|
 | Paseo | **0.18.2 이상**, 설치 후 실행 중일 것 (Desktop 또는 CLI 데몬) |
 | Node.js / npm | Node.js 18 이상 |
-| 에이전트 CLI 로그인 | `agy`(Antigravity), `claude`(Claude Code), `codex`(OpenAI Codex) 중 **쓸 수 있는 것만 있어도 됩니다** |
+| 에이전트 CLI 로그인 | `agy`(Antigravity), `claude`(Claude Code), `codex`(OpenAI Codex), `grok`(Grok Build) 중 **쓸 수 있는 것만 있어도 됩니다** |
 
-세 구독이 모두 없어도 됩니다. 설치 스크립트가 이 PC에서 쓸 수 있는 프로바이더와 모델을 확인해 **쓸 수 없는 단계는 빼고** 설치합니다. 나중에 로그인이나 구독을 추가했다면 설치 스크립트를 다시 실행하면 됩니다.
+구독이 모두 없어도 됩니다. 설치 스크립트가 이 PC에서 쓸 수 있는 프로바이더와 모델을 확인해 **쓸 수 없는 단계는 빼고** 설치합니다. 나중에 로그인이나 구독을 추가했다면 설치 스크립트를 다시 실행하면 됩니다.
 
 ---
 
@@ -108,9 +108,31 @@ powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
 | 8 | `worker-08-sol-6` | `codex/gpt-6-sol` | `full-access` | `high` |
 | 9 | `worker-09-neon` | `antigravity/gemini-4-neon` | `full-access` | `high` |
 | 10 | `worker-10-sol-5-6` | `codex/gpt-5.6-sol` | `full-access` | `high` |
+| 11 | `worker-11-grok-4-7` | `grok/grok-4.7` | `default` | `high` |
 
 - 병렬로 나눈 하위 과제는 과제별로 따로 폴백합니다. 막힌 과제만 다음 순위로 내려갑니다.
 - 하위 작업자는 첫 프롬프트의 `[하위 작업자: …]` 표시 때문에 다시 위임하지 않습니다(무한 재위임 방지).
+
+#### 11순위 Grok 준비 (선택)
+
+`grok`은 Paseo에 기본으로 들어 있는 프로바이더가 아닙니다. 아래를 마치지 않은 PC에서는 설치 스크립트가 11순위를 자동으로 뺍니다.
+
+1. [Grok Build CLI](https://docs.x.ai/build/overview)를 설치하고 `grok login`으로 로그인합니다. `grok models`에 `grok-4.7`이 보이면 됩니다.
+2. `~/.paseo/config.json`에 ACP 프로바이더를 추가하고 `paseo reload`를 실행합니다. `command`의 첫 항목은 이 PC의 `grok` 실행 파일 경로입니다.
+
+   ```json
+   "agents": {
+     "providers": {
+       "grok": {
+         "extends": "acp",
+         "label": "Grok",
+         "command": ["grok", "--always-approve", "--permission-mode", "bypassPermissions", "--no-auto-update", "agent", "stdio"]
+       }
+     }
+   }
+   ```
+
+   Grok의 ACP 모드(`default`/`plan`/`ask`)에는 권한 확인을 끄는 모드가 없습니다. `--permission-mode bypassPermissions`가 없으면 작업자가 파일을 고치거나 명령을 실행할 때마다 승인을 기다리며 멈춥니다. 이 설정은 이 PC에서 여는 **모든** Grok 채팅에 적용됩니다.
 
 ### 오케스트레이터 페일오버 체인
 
