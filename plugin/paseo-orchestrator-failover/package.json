@@ -12,6 +12,8 @@
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.18.2",
-    "typescript": "^5.9.3"
+    "@types/node": "22.20.7",
+    "typescript": "^5.9.3",
+    "zod": "4.6.7"
   }
 }

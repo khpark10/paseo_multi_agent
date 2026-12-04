@@ -2,6 +2,8 @@
 // 실행: node --test kit/test/     (TypeScript 를 바로 읽으므로 Node.js 23.6 이상 필요)
 
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -25,6 +27,7 @@ registerHooks({
 const { handleCreateBefore, handleTurnAfter, resolveStepForConfig } = await import(
   pathToFileURL(join(PLUGIN_SOURCE_DIR, "server", "failover.ts")).href
 );
+const { attachReviewTools } = await import(pathToFileURL(join(PLUGIN_SOURCE_DIR, "server", "review-tools.ts")).href);
 const { ORCHESTRATOR_CHAIN } = await import(pathToFileURL(join(PLUGIN_SOURCE_DIR, "server", "chain.ts")).href);
 
 const STEP = "paseo-orchestrator-failover.step";
@@ -179,6 +182,8 @@ test("turn.after: 쿼터 실패 시 다음 단계로 인계하고, 긴 세션에
   assert.ok(options.config.systemPrompt.includes(ORCHESTRATOR_MARKER), "다음 오케스트레이터도 규칙 프롬프트를 받는다");
   assert.equal(options.metadata[STEP], 1);
   assert.equal(options.labels.role, "orchestrator");
+  assert.equal(options.metadata["paseo-orchestrator-failover.reviewOwner"], "agent-source-1");
+  assert.ok(options.prompt.includes("task_status"));
   assert.match(options.title, /^\[Failover: /);
   assert.ok(options.prompt.includes("저장소 X 를 분석해서 보고서를 써줘"), "첫 사용자 요청이 인계 프롬프트에 있어야 한다");
   assert.ok(options.prompt.includes("W01 에 위임했고"));
@@ -211,4 +216,78 @@ test("turn.after: 체인의 마지막 단계는 더 인계하지 않는다", asy
   const { context, calls } = fakeContext();
   await handleTurnAfter({ agent: agent({ metadata: { [STEP]: last } }), turnId: "t1", outcome: QUOTA_FAILURE }, context);
   assert.equal(calls.created.length, 0);
+});
+
+test("두 번째 오케스트레이터 인계도 최초 과제 소유자를 유지한다", async () => {
+  const { context, calls } = fakeContext();
+  const owner = "paseo-orchestrator-failover.reviewOwner";
+  await handleTurnAfter({ agent: agent({ metadata: { [STEP]: 1, [owner]: "original" } }),
+    outcome: QUOTA_FAILURE, turnId: "t2" }, context);
+  assert.equal(calls.created[0].options.metadata[owner], "original");
+});
+
+test("작업자가 열 수 있는 도구에는 검수·게시가 없고 자식은 관리자 호출도 거부된다", async () => {
+  const request = { purpose: "interactive", background: false, agentId: "a", tools: [],
+    metadata: { [STEP]: 0 }, labels: {}, cwd: "/work" };
+  const manager = await attachReviewTools({ request });
+  assert.ok(manager.tools.some(t => t.name === "task_release"));
+  const result = await manager.tools.find(t => t.name === "task_release").execute(
+    { task: "example", revision: "123" }, { agent: agent({ id: "a", parentAgentId: "parent" }) });
+  assert.equal(result.isError, true);
+  const worker = await attachReviewTools({ request: { ...request,
+    labels: { role: "worker", review_owner: "parent", review_task: "example" } } });
+  assert.deepEqual(worker.tools.map(t => t.name), ["task_resume", "task_checkpoint"]);
+  assert.equal(await attachReviewTools({ request: { ...request, metadata: {} } }), undefined);
+});
+
+test("등록된 도구로 A → B, 429 후 새 오케스트레이터까지 같은 과제를 이어서 최종 게시한다", async t => {
+  const root = mkdtempSync(join(tmpdir(), "paseo-tools-"));
+  const oldHome = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = join(root, "home");
+  t.after(() => {
+    if (oldHome === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = oldHome;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const workspace = join(root, "work");
+  mkdirSync(workspace);
+  async function session(id, metadata, labels = {}, parentAgentId = null) {
+    const request = { agentId: id, cwd: workspace, metadata, labels, background: false,
+      tools: [], purpose: "interactive" };
+    const opened = await attachReviewTools({ request });
+    return async (name, input) => {
+      const tool = opened.tools.find(t => t.name === name);
+      const result = await tool.execute(tool.input.parse(input), {
+        agent: agent({ id, cwd: workspace, metadata, parentAgentId }),
+      });
+      if (result.isError) throw new Error(result.text);
+      return JSON.parse(result.text);
+    };
+  }
+  const first = await session("agent-source-1", { [STEP]: 0 });
+  const plan = { task: "report", kind: "report", target: "final.md",
+    request: "Count and sum the entries", requirements: ["count", "sum"] };
+  const task = await first("task_open", plan);
+  const a = await session("worker-a", {}, task.workerLabels, "agent-source-1");
+  writeFileSync((await a("task_resume", {})).draft, "count=2");
+  await a("task_checkpoint", { id: "1", ready: true, note: "counted two entries; sum remains" });
+  const b = await session("worker-b", {}, task.workerLabels, "agent-source-1");
+  const draft = await b("task_resume", {});
+  assert.equal(draft.requirements[0].progress.worker, "worker-a");
+  assert.equal(draft.requirements[1].review, null);
+  assert.equal(readFileSync(draft.draft, "utf8"), "count=2");
+  writeFileSync(draft.draft, "count=2, sum=7");
+  const revision = (await b("task_checkpoint", { id: "2", ready: true, note: "3 + 4 = 7" })).revision;
+  const input = { task: "report", revision };
+  await first("task_review", { ...input, id: "1", passed: true, evidence: "Verified both entries" });
+  const { context, calls } = fakeContext();
+  await handleTurnAfter({ agent: agent({ cwd: workspace }), outcome: QUOTA_FAILURE, turnId: "partial-review" }, context);
+  const next = await session("agent-next-1", calls.created[0].options.metadata);
+  assert.deepEqual(await next("task_status", {}), ["report"]);
+  assert.equal((await next("task_status", { task: "report" })).requirements[0].review.reviewer, "agent-source-1");
+  await assert.rejects(next("task_release", input), /모든 요구사항/);
+  assert.equal(existsSync(join(workspace, "final.md")), false);
+  await next("task_review", { ...input, id: "2", passed: true, evidence: "Recomputed 3 + 4 = 7" });
+  await next("task_release", input);
+  assert.equal(readFileSync(join(workspace, "final.md"), "utf8"), "count=2, sum=7");
 });

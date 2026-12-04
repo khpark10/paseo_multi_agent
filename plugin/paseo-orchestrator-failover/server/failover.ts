@@ -11,6 +11,7 @@ type CreateBeforeRequest = PluginHooks["agent.create.before"]["request"];
 type CreateBeforeResult = PluginHooks["agent.create.before"]["result"];
 
 const PLUGIN_ID = "paseo-orchestrator-failover";
+export const REVIEW_OWNER = `${PLUGIN_ID}.reviewOwner`;
 const META_STEP = `${PLUGIN_ID}.step`;
 const META_HANDED_OFF_TO = `${PLUGIN_ID}.handedOffTo`;
 const META_FROM_AGENT_ID = `${PLUGIN_ID}.fromAgentId`;
@@ -124,9 +125,9 @@ export function buildHandoffPrompt(params: {
     `중단 사유: ${params.reason}`,
     "",
     "## 수행 지침",
-    "1. 아래 원래 사용자 요청과 현재 워크스페이스의 기존 하위 작업자·파일 산출물을 먼저 확인해 중복 작업을 피하고, 미완료된 부분부터 즉시 이어서 끝까지 진행하라.",
+    "1. task_status로 인계 체인에 저장된 과제 목록과 각 과제의 원요청·초안·남은 검수 항목을 먼저 읽어라. 아래 원래 사용자 요청과 현재 워크스페이스의 기존 하위 작업자·파일 산출물을 먼저 확인해 중복 작업을 피하고, 미완료된 부분부터 즉시 이어서 끝까지 진행하라.",
     "2. 위임·폴백·검수·보고는 네 시스템 프롬프트의 오케스트레이터 규칙(작업자 폴백 사다리)을 그대로 따른다. 이전 오케스트레이터가 이미 실패한 순위의 하위 과제는 그다음 순위부터 이어서 시도하라.",
-    "3. 완료 후 산출물을 독립 검수하고, 사람에게 결론·검증 결과·모델 폴백 경로를 한국어로 짧게 보고하라.",
+    "3. 해당 후보 버전의 원요청 전체를 항목별로 task_review한 후 task_release가 성공해야 최종본이다. 이후, 사람에게 결론·검증 결과·모델 폴백 경로를 한국어로 짧게 보고하라.",
   ];
 
   if (params.firstUserPrompt) {
@@ -315,6 +316,7 @@ export async function handleTurnAfter(
     const nextMetadata = {
       [META_STEP]: nextStep,
       [META_FROM_AGENT_ID]: event.agent.id,
+      [REVIEW_OWNER]: event.agent.metadata[REVIEW_OWNER] ?? event.agent.id,
     };
 
     const nextAgent = event.agent.workspaceId
